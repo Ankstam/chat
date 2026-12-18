@@ -2,11 +2,15 @@ name = "whisper-anon-chat"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
 [vars]
-# 可按需替换为 Cloudflare Workers AI 支持的最新 DeepSeek 模型 ID
+# 可按需替换为 Cloudflare Workers AI 支持的其他 DeepSeek 模型 ID
 DEEPSEEK_MODEL = "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b"
 
-# 启用 Cloudflare DeepSeek 翻译需要保留此 AI 绑定；若仅用 Google 翻译可注释掉
+# 启用 DeepSeek 翻译需保留此绑定；仅用 Google 翻译可注释掉
 [ai]
 binding = "AI"
 
