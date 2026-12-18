@@ -244,8 +244,6 @@ export function attachTranslation(msgId, translatedText, engine, extra = {}) {
 
   const lang = getLang();
   const failPrefix = lang === "ja" ? "翻訳失敗: " : lang === "en" ? "Translate failed: " : "翻译失败: ";
-  const fallbackNote =
-    lang === "ja" ? " (DeepSeek代替)" : lang === "en" ? " (DeepSeek fallback)" : " (DeepSeek 降级)";
 
   if (!translatedText && extra.error) {
     const errEl = document.createElement("div");
@@ -257,15 +255,32 @@ export function attachTranslation(msgId, translatedText, engine, extra = {}) {
     return;
   }
 
-  let engineLabel =
-    engine === "deepseek"
-      ? t("transByDeepSeek")
-      : engine === "mymemory"
-      ? "MyMemory"
-      : t("transByGoogle");
+  const labelMap = {
+    deepseek: t("transByDeepSeek"),
+    glm: "Workers AI · GLM-4.7",
+    gemma: "Workers AI · Gemma 4",
+    m2m100: "Workers AI · M2M100",
+    "workers-ai": "Workers AI",
+    google: t("transByGoogle"),
+    mymemory: "MyMemory",
+  };
 
-  if (extra.fallbackFrom === "deepseek" && engine !== "deepseek") {
-    engineLabel += fallbackNote;
+  let engineLabel = labelMap[engine] || t("transByGoogle");
+
+  if (extra.fallbackFrom === "google" && engine !== "google") {
+    engineLabel +=
+      lang === "ja"
+        ? " (Google制限のため代替)"
+        : lang === "en"
+        ? " (Google fallback)"
+        : " (Google 限流，已自动切换)";
+  } else if (extra.fallbackFrom === "deepseek" && engine !== "deepseek") {
+    engineLabel +=
+      lang === "ja"
+        ? " (DeepSeek代替)"
+        : lang === "en"
+        ? " (DeepSeek fallback)"
+        : " (DeepSeek 降级)";
   }
 
   const tag = document.createElement("div");
