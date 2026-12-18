@@ -337,7 +337,11 @@ function connectWebSocket(isCreator) {
       unreadIncomingIds.push(data.id);
       flushReadReceipts();
     } else if (data.type === "translation") {
-      attachTranslation(data.id, data.translatedText, data.engine);
+      attachTranslation(data.id, data.translatedText, data.engine, {
+        fallbackFrom: data.fallbackFrom,
+        warning: data.warning,
+        error: data.error,
+      });
       if (data.translatedText) {
         updateHistoryField(data.id, {
           translatedText: data.translatedText,
