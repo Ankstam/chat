@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { LANG_NAMES, performTranslation } from "./translate.js";
+import { LANG_NAMES, detectTextLang, performTranslation } from "./translate.js";
 
 const VALID_ENGINES = ["google", "deepseek", "off"];
 
@@ -194,25 +194,29 @@ export class ChatRoomDO extends DurableObject {
 
       const peerAtt = peer.deserializeAttachment();
       const peerCid = peerAtt?.cid;
-      const myLang = meta.langs[att.cid] || att.lang || "en";
       const peerLang = (peerCid && meta.langs[peerCid]) || peerAtt?.lang || "en";
-      // 由接收方自己的引擎设置决定是否翻译及使用哪个引擎
       const peerEngine = (peerCid && meta.engines[peerCid]) || "google";
-      const willTranslate = peerEngine !== "off" && myLang !== peerLang;
+
+      // 以消息实际文本语种与接收方界面语言比较，纯数字/emoji 不翻译
+      const textLang = detectTextLang(text);
+      const willTranslate = peerEngine !== "off" && Boolean(textLang) && textLang !== peerLang;
       const ts = Date.now();
 
       this.safeSend(peer, { type: "chat", id, text, ts, translating: willTranslate });
       this.safeSend(ws, { type: "ack", id, status: "delivered", ts });
 
       if (willTranslate) {
-        const result = await performTranslation(this.env, text, peerLang, peerEngine);
+        const result = await performTranslation(this.env, text, peerLang, peerEngine, textLang);
         const latestPeer = this.findPeerSocket(ws, att.cid);
-        if (latestPeer) {
+        if (latestPeer && result) {
           this.safeSend(latestPeer, {
             type: "translation",
             id,
-            translatedText: result ? result.translatedText : "",
-            engine: result ? result.engine : peerEngine,
+            translatedText: result.translatedText,
+            engine: result.engine,
+            fallbackFrom: result.fallbackFrom,
+            warning: result.warning,
+            error: result.error,
           });
         }
       }
