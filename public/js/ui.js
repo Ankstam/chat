@@ -194,10 +194,10 @@ export function updateReceipt(msgId, status) {
   node.receiptSpan.innerHTML = receiptSvg(status) + `<span>${label}</span>`;
 }
 
-export function attachTranslation(msgId, translatedText, engine) {
+export function attachTranslation(msgId, translatedText, engine, extra = {}) {
   const node = msgNodes[msgId];
   if (!node) return;
-  if (!translatedText) {
+  if (!translatedText && !extra.error) {
     if (node.transEl) {
       node.transEl.remove();
       node.transEl = null;
@@ -209,12 +209,38 @@ export function attachTranslation(msgId, translatedText, engine) {
     node.transEl.className = "trans-block";
     node.bubble.appendChild(node.transEl);
   }
-  const engineLabel = engine === "deepseek" ? t("transByDeepSeek") : t("transByGoogle");
   node.transEl.innerHTML = "";
+
+  const lang = getLang();
+  const failPrefix = lang === "ja" ? "翻訳失敗: " : lang === "en" ? "Translate failed: " : "翻译失败: ";
+  const fallbackNote =
+    lang === "ja" ? " (DeepSeek代替)" : lang === "en" ? " (DeepSeek fallback)" : " (DeepSeek 降级)";
+
+  if (!translatedText && extra.error) {
+    const errEl = document.createElement("div");
+    errEl.className = "trans-tag";
+    errEl.style.color = "var(--danger)";
+    errEl.textContent = failPrefix + extra.error;
+    node.transEl.appendChild(errEl);
+    scrollToBottom();
+    return;
+  }
+
+  let engineLabel =
+    engine === "deepseek"
+      ? t("transByDeepSeek")
+      : engine === "mymemory"
+      ? "MyMemory"
+      : t("transByGoogle");
+
+  if (extra.fallbackFrom === "deepseek" && engine !== "deepseek") {
+    engineLabel += fallbackNote;
+  }
 
   const tag = document.createElement("div");
   tag.className = "trans-tag";
   tag.textContent = engineLabel;
+  if (extra.warning) tag.title = extra.warning;
 
   const body = document.createElement("div");
   body.textContent = translatedText;
