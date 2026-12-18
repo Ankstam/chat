@@ -22,10 +22,24 @@ import {
 
 const isDesktopPointer = window.matchMedia && window.matchMedia("(pointer: fine)").matches;
 
+function loadSavedEngine() {
+  try {
+    const saved = localStorage.getItem("whisper_engine");
+    if (["google", "deepseek", "off"].includes(saved)) return saved;
+  } catch {}
+  return "google";
+}
+
+function saveEnginePref(eng) {
+  try {
+    localStorage.setItem("whisper_engine", eng);
+  } catch {}
+}
+
 let roomId = "";
 let clientId = "";
 let selectedDur = 0;
-let selectedEngine = "google";
+let selectedEngine = loadSavedEngine();
 let roomTopic = "";
 let roomDurationMin = 0;
 let roomExpiresAt = null;
@@ -43,6 +57,66 @@ let endConfirming = false;
 let hasGreeted = false;
 let intentionalClose = false;
 let unreadIncomingIds = [];
+let messageHistory = [];
+
+function historyKey(r) {
+  return "whisper_hist_" + r;
+}
+
+function persistHistory() {
+  if (!roomId) return;
+  try {
+    sessionStorage.setItem(historyKey(roomId), JSON.stringify(messageHistory.slice(-200)));
+  } catch {}
+}
+
+function clearHistory(r) {
+  messageHistory = [];
+  if (!r) return;
+  try {
+    sessionStorage.removeItem(historyKey(r));
+  } catch {}
+}
+
+function restoreHistory(r) {
+  try {
+    const raw = sessionStorage.getItem(historyKey(r));
+    if (!raw) return false;
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list) || list.length === 0) return false;
+    messageHistory = list;
+    for (const item of list) {
+      addMessage({
+        id: item.id,
+        text: item.text,
+        who: item.who,
+        ts: item.ts,
+        translating: false,
+      });
+      if (item.who === "me" && item.receipt) {
+        updateReceipt(item.id, item.receipt);
+      }
+      if (item.translatedText) {
+        attachTranslation(item.id, item.translatedText, item.transEngine || "google");
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function recordHistoryMessage(entry) {
+  messageHistory.push(entry);
+  persistHistory();
+}
+
+function updateHistoryField(msgId, patch) {
+  const item = messageHistory.find((m) => m.id === msgId);
+  if (!item) return;
+  Object.assign(item, patch);
+  persistHistory();
+}
 
 function randomId(len) {
   const chars = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -132,6 +206,7 @@ function startCountdownLoop() {
 function goHome() {
   cleanupSocket();
   clearInterval(countdownTimer);
+  clearHistory(roomId);
   if (history.replaceState) {
     history.replaceState(null, "", location.pathname);
   }
@@ -141,6 +216,7 @@ function goHome() {
 
 function showNoticeScreen(title, desc) {
   clearInterval(countdownTimer);
+  clearHistory(roomId);
   setStatus("home", "");
   dom.noticeTitle.textContent = title;
   dom.noticeDesc.textContent = desc;
@@ -149,6 +225,7 @@ function showNoticeScreen(title, desc) {
 
 function showEndedInChat(title, desc) {
   clearInterval(countdownTimer);
+  clearHistory(roomId);
   setTypingIndicator(false);
   setComposerEnabled(false, false);
   setStatus("ended", t("statusEnded"));
@@ -189,11 +266,11 @@ function connectWebSocket(isCreator) {
   let q =
     `room=${encodeURIComponent(roomId)}` +
     `&cid=${encodeURIComponent(clientId)}` +
-    `&lang=${encodeURIComponent(getLang())}`;
+    `&lang=${encodeURIComponent(getLang())}` +
+    `&engine=${encodeURIComponent(selectedEngine)}`;
   if (isCreator) {
     q +=
       `&dur=${encodeURIComponent(roomDurationMin)}` +
-      `&engine=${encodeURIComponent(selectedEngine)}` +
       `&topic=${encodeURIComponent(roomTopic)}`;
   }
 
@@ -239,8 +316,9 @@ function connectWebSocket(isCreator) {
 
       if (!hasGreeted) {
         hasGreeted = true;
-        addSysPill(t("sysConnected"));
-        if (peerLang && peerLang !== getLang() && selectedEngine !== "off") {
+        const restored = restoreHistory(roomId);
+        addSysPill(restored ? t("sysReconnected") : t("sysConnected"));
+        if (!restored && peerLang && peerLang !== getLang() && selectedEngine !== "off") {
           addSysPill(t("sysDiffLang"));
         }
       } else {
@@ -255,16 +333,29 @@ function connectWebSocket(isCreator) {
         ts: data.ts,
         translating: Boolean(data.translating),
       });
+      recordHistoryMessage({ id: data.id, text: data.text, who: "other", ts: data.ts });
       unreadIncomingIds.push(data.id);
       flushReadReceipts();
     } else if (data.type === "translation") {
       attachTranslation(data.id, data.translatedText, data.engine);
+      if (data.translatedText) {
+        updateHistoryField(data.id, {
+          translatedText: data.translatedText,
+          transEngine: data.engine,
+        });
+      }
     } else if (data.type === "ack") {
-      updateReceipt(data.id, data.status || "delivered");
+      const st = data.status || "delivered";
+      updateReceipt(data.id, st);
+      updateHistoryField(data.id, { receipt: st });
     } else if (data.type === "read_receipt") {
-      for (const id of data.ids || []) updateReceipt(id, "read");
+      for (const id of data.ids || []) {
+        updateReceipt(id, "read");
+        updateHistoryField(id, { receipt: "read" });
+      }
     } else if (data.type === "engine_changed") {
       selectedEngine = data.engine;
+      saveEnginePref(selectedEngine);
       dom.liveEngine.value = selectedEngine;
       const label =
         selectedEngine === "off"
@@ -314,6 +405,7 @@ function enterRoom(id, isCreator) {
   roomExpiresAt = null;
   peerLang = null;
   unreadIncomingIds = [];
+  messageHistory = [];
   resetMessages();
 
   if (history.replaceState) {
@@ -348,7 +440,9 @@ function sendMessage() {
   if (!text || state !== "connected") return;
 
   const msgId = "m_" + randomId(8);
-  addMessage({ id: msgId, text, who: "me", ts: Date.now() });
+  const ts = Date.now();
+  addMessage({ id: msgId, text, who: "me", ts });
+  recordHistoryMessage({ id: msgId, text, who: "me", ts, receipt: "sent" });
   dom.input.value = "";
   autoResizeInput(state === "connected");
 
@@ -384,12 +478,14 @@ dom.engineGroup.addEventListener("click", (e) => {
   const btn = e.target.closest(".seg-btn");
   if (!btn) return;
   selectedEngine = btn.getAttribute("data-engine") || "google";
+  saveEnginePref(selectedEngine);
   dom.engineGroup.querySelectorAll(".seg-btn").forEach((el) => el.classList.remove("active"));
   btn.classList.add("active");
 });
 
 dom.liveEngine.addEventListener("change", () => {
   selectedEngine = dom.liveEngine.value;
+  saveEnginePref(selectedEngine);
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify({ type: "set_engine", engine: selectedEngine }));
   }
@@ -486,7 +582,11 @@ if (window.visualViewport) {
 
 // ===== 启动初始化 =====
 initTheme();
+dom.engineGroup.querySelectorAll(".seg-btn").forEach((el) => {
+  el.classList.toggle("active", el.getAttribute("data-engine") === selectedEngine);
+});
 refreshI18n();
+
 const urlRoom = (new URLSearchParams(location.search).get("r") || "").trim();
 if (urlRoom) {
   enterRoom(urlRoom, false);
