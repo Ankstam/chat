@@ -1,9 +1,28 @@
-// 必须从入口导出 Durable Object 类，否则 Wrangler 部署会报错
+import { detectTextLang, performTranslation } from "./translate.js";
 export { ChatRoomDO } from "./room.js";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/translate-test") {
+      const text = (url.searchParams.get("text") || "为什么没翻译").trim().slice(0, 200);
+      const rawTo = (url.searchParams.get("to") || "ja").trim();
+      const to = ["zh", "ja", "en"].includes(rawTo) ? rawTo : "ja";
+      const rawEng = (url.searchParams.get("engine") || "deepseek").trim();
+      const engine = ["deepseek", "google"].includes(rawEng) ? rawEng : "deepseek";
+      const detected = detectTextLang(text);
+      const result = await performTranslation(env, text, to, engine, detected);
+
+      return Response.json({
+        hasAiBinding: Boolean(env && env.AI),
+        configuredModel: env?.DEEPSEEK_MODEL || null,
+        detectedSource: detected,
+        targetLang: to,
+        requestedEngine: engine,
+        result,
+      });
+    }
 
     if (url.pathname === "/ws") {
       if (request.headers.get("Upgrade") !== "websocket") {
