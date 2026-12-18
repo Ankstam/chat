@@ -66,22 +66,53 @@ export function applyStaticI18n() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : lang;
   dom.langBtn.textContent = t("codeLabel");
 
-  document.getElementById("t-hero-tag").textContent = t("heroTag");
-  document.getElementById("t-hero-title").textContent = t("heroTitle");
-  document.getElementById("t-hero-desc").textContent = t("heroDesc");
-  document.getElementById("t-topic-label").textContent = t("topicLabel");
-  document.getElementById("t-optional").textContent = t("optional");
-  dom.topicInput.placeholder = t("topicPlaceholder");
-  document.getElementById("t-dur-label").textContent = t("durLabel");
-  document.getElementById("t-dur-0").textContent = t("durUnlimited");
-  document.getElementById("t-engine-label").textContent = t("engineLabel");
-  document.getElementById("t-engine-off").textContent = t("engineOff");
-  document.getElementById("t-create-btn").textContent = t("createBtn");
+  const textMap = {
+    "t-hero-tag": "heroTag",
+    "t-hero-title": "heroTitle",
+    "t-hero-desc": "heroDesc",
+    "t-trust-1": "trust1",
+    "t-trust-2": "trust2",
+    "t-trust-3": "trust3",
+    "t-step-1": "step1",
+    "t-step-2": "step2",
+    "t-step-3": "step3",
+    "t-card-title": "cardTitle",
+    "t-card-badge": "cardBadge",
+    "t-topic-label": "topicLabel",
+    "t-optional": "optional",
+    "t-dur-label": "durLabel",
+    "t-dur-0": "durUnlimited",
+    "t-engine-label": "engineLabel",
+    "t-engine-off": "engineOff",
+    "t-create-btn": "createBtn",
+    "t-features-title": "featuresTitle",
+    "t-features-sub": "featuresSub",
+    "t-feat-1-title": "feat1Title",
+    "t-feat-1-desc": "feat1Desc",
+    "t-feat-2-title": "feat2Title",
+    "t-feat-2-desc": "feat2Desc",
+    "t-feat-3-title": "feat3Title",
+    "t-feat-3-desc": "feat3Desc",
+    "t-feat-4-title": "feat4Title",
+    "t-feat-4-desc": "feat4Desc",
+    "t-feat-5-title": "feat5Title",
+    "t-feat-5-desc": "feat5Desc",
+    "t-feat-6-title": "feat6Title",
+    "t-feat-6-desc": "feat6Desc",
+    "t-footer-note": "footerNote",
+    "t-footer-by": "footerBy",
+    "trans-label": "transLabel",
+  };
 
+  for (const [elId, key] of Object.entries(textMap)) {
+    const el = document.getElementById(elId);
+    if (el) el.textContent = t(key);
+  }
+
+  dom.topicInput.placeholder = t("topicPlaceholder");
   dom.copyBtn.textContent = t("copyBtn");
   dom.shareBtn.textContent = t("shareBtn");
   dom.input.placeholder = t("inputPlaceholder");
-  document.getElementById("trans-label").textContent = t("transLabel");
   dom.liveEngine.options[2].text = t("engineOff");
   dom.noticeNewBtn.textContent = t("newChatBtn");
 }
