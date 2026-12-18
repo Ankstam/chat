@@ -8,7 +8,7 @@ binding = "ASSETS"
 
 [vars]
 # 可按需替换为 Cloudflare Workers AI 支持的其他 DeepSeek 模型 ID
-DEEPSEEK_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017"
+DEEPSEEK_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
 
 # 启用 DeepSeek 翻译需保留此绑定；仅用 Google 翻译可注释掉
 [ai]
