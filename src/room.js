@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { LANG_NAMES, performTranslation } from "./translate.js";
 
+const VALID_ENGINES = ["google", "deepseek", "off"];
+
 export class ChatRoomDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -11,19 +13,21 @@ export class ChatRoomDO extends DurableObject {
 
   async getMeta() {
     const saved = await this.ctx.storage.get("meta");
-    return (
-      saved || {
-        slots: [],
-        langs: {},
-        topic: "",
-        durationMin: 0,
-        engine: "google",
-        matched: false,
-        expiresAt: null,
-        awayDeadline: null,
-        closed: false,
-      }
-    );
+    if (saved) {
+      if (!saved.engines) saved.engines = {};
+      return saved;
+    }
+    return {
+      slots: [],
+      langs: {},
+      engines: {},
+      topic: "",
+      durationMin: 0,
+      matched: false,
+      expiresAt: null,
+      awayDeadline: null,
+      closed: false,
+    };
   }
 
   async saveMeta(meta) {
@@ -74,6 +78,8 @@ export class ChatRoomDO extends DurableObject {
     const cid = (url.searchParams.get("cid") || "").trim() || crypto.randomUUID();
     const rawLang = (url.searchParams.get("lang") || "en").trim();
     const lang = LANG_NAMES[rawLang] ? rawLang : "en";
+    const rawEngine = (url.searchParams.get("engine") || "").trim();
+    const reqEngine = VALID_ENGINES.includes(rawEngine) ? rawEngine : null;
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -98,8 +104,6 @@ export class ChatRoomDO extends DurableObject {
       if (meta.slots.length === 0) {
         const dur = parseInt(url.searchParams.get("dur") || "0", 10);
         meta.durationMin = Number.isFinite(dur) && dur > 0 ? Math.min(dur, 240) : 0;
-        const eng = url.searchParams.get("engine") || "google";
-        meta.engine = ["google", "deepseek", "off"].includes(eng) ? eng : "google";
         meta.topic = (url.searchParams.get("topic") || "").trim().slice(0, 50);
       }
       meta.slots.push(cid);
@@ -112,6 +116,11 @@ export class ChatRoomDO extends DurableObject {
     }
 
     meta.langs[cid] = lang;
+    if (reqEngine) {
+      meta.engines[cid] = reqEngine;
+    } else if (!meta.engines[cid]) {
+      meta.engines[cid] = "google";
+    }
 
     for (const s of this.ctx.getWebSockets()) {
       if (s === server) continue;
@@ -133,17 +142,19 @@ export class ChatRoomDO extends DurableObject {
       await this.scheduleNextAlarm(meta);
 
       const peerAtt = peer.deserializeAttachment();
-      const peerLang = (peerAtt && peerAtt.lang) || meta.langs[peerAtt?.cid] || "en";
+      const peerCid = peerAtt?.cid;
+      const peerLang = (peerCid && meta.langs[peerCid]) || peerAtt?.lang || "en";
+      const peerEngine = (peerCid && meta.engines[peerCid]) || "google";
 
       const common = {
         type: "connected",
         topic: meta.topic,
         durationMin: meta.durationMin,
-        engine: meta.engine,
         expiresAt: meta.expiresAt,
       };
-      this.safeSend(server, { ...common, peerLang });
-      this.safeSend(peer, { ...common, peerLang: lang });
+      // 各自只接收自己的翻译引擎配置
+      this.safeSend(server, { ...common, engine: meta.engines[cid], peerLang });
+      this.safeSend(peer, { ...common, engine: peerEngine, peerLang: lang });
     } else {
       await this.saveMeta(meta);
       await this.scheduleNextAlarm(meta);
@@ -152,7 +163,7 @@ export class ChatRoomDO extends DurableObject {
         peerAway: meta.matched,
         topic: meta.topic,
         durationMin: meta.durationMin,
-        engine: meta.engine,
+        engine: meta.engines[cid],
       });
     }
 
@@ -182,24 +193,26 @@ export class ChatRoomDO extends DurableObject {
       if (!text || !peer) return;
 
       const peerAtt = peer.deserializeAttachment();
+      const peerCid = peerAtt?.cid;
       const myLang = meta.langs[att.cid] || att.lang || "en";
-      const peerLang = (peerAtt && meta.langs[peerAtt.cid]) || (peerAtt && peerAtt.lang) || "en";
-      const willTranslate = meta.engine !== "off" && myLang !== peerLang;
+      const peerLang = (peerCid && meta.langs[peerCid]) || peerAtt?.lang || "en";
+      // 由接收方自己的引擎设置决定是否翻译及使用哪个引擎
+      const peerEngine = (peerCid && meta.engines[peerCid]) || "google";
+      const willTranslate = peerEngine !== "off" && myLang !== peerLang;
       const ts = Date.now();
 
       this.safeSend(peer, { type: "chat", id, text, ts, translating: willTranslate });
       this.safeSend(ws, { type: "ack", id, status: "delivered", ts });
 
       if (willTranslate) {
-        const engineSnapshot = meta.engine;
-        const result = await performTranslation(this.env, text, peerLang, engineSnapshot);
+        const result = await performTranslation(this.env, text, peerLang, peerEngine);
         const latestPeer = this.findPeerSocket(ws, att.cid);
         if (latestPeer) {
           this.safeSend(latestPeer, {
             type: "translation",
             id,
             translatedText: result ? result.translatedText : "",
-            engine: result ? result.engine : engineSnapshot,
+            engine: result ? result.engine : peerEngine,
           });
         }
       }
@@ -216,11 +229,11 @@ export class ChatRoomDO extends DurableObject {
       await this.saveMeta(meta);
       if (peer) this.safeSend(peer, { type: "peer_lang", lang: newLang });
     } else if (msg.type === "set_engine") {
-      if (!["google", "deepseek", "off"].includes(msg.engine)) return;
-      meta.engine = msg.engine;
+      if (!VALID_ENGINES.includes(msg.engine)) return;
+      // 仅更新操作者自己的引擎，不广播给对方
+      meta.engines[att.cid] = msg.engine;
       await this.saveMeta(meta);
-      this.safeSend(ws, { type: "engine_changed", engine: meta.engine });
-      if (peer) this.safeSend(peer, { type: "engine_changed", engine: meta.engine });
+      this.safeSend(ws, { type: "engine_changed", engine: msg.engine });
     } else if (msg.type === "end") {
       meta.closed = true;
       await this.saveMeta(meta);
